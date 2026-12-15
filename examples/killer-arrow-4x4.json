@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "variant": "custom",
+  "size": 4,
+  "givens": ["....", "....", "....", "...."],
+  "constraints": [
+    {"type": "killer", "cells": ["R1C1", "R1C2"], "sum": 3},
+    {"type": "arrow", "circle": "R2C1", "path": ["R1C1", "R1C2"]}
+  ]
+}
