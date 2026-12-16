@@ -57,13 +57,26 @@ class Solver:
         *,
         allow_search: bool = True,
         max_depth: int = 81,
+        max_seconds: float | None = 30.0,
     ) -> None:
         self.model = model
         self.allow_search = allow_search
         self.max_depth = max_depth
+        self.max_seconds = max_seconds
+        self._started = 0.0
+        # Puzzles with fewer than 17 clues cannot have a unique 9x9 solution.
+        # For plain classic/diagonal boards the full technique set is needlessly
+        # expensive: use singles and constraints to complete one branch quickly.
+        # Variant rules keep the full registry because they can prune much more.
+        clue_count = sum(1 for value in model.givens if value)
+        simple_rules = all(
+            constraint.kind in {"all_different", "diagonal"} for constraint in model.constraints
+        )
+        self._sparse = model.geometry.size == 9 and clue_count < 17 and simple_rules
 
     def solve(self) -> SolveResult:
         started = perf_counter()
+        self._started = started
         state = self.model.initial_state()
         steps: list[Step] = []
         solved, reason = self._search(state, steps, depth=0)
@@ -96,6 +109,12 @@ class Solver:
             elif reason == "max_depth":
                 status = "search_limit"
                 message = "Превышена максимальная глубина поиска."
+            elif reason == "time_limit":
+                status = "search_limit"
+                limit_text = (
+                    "без ограничения" if self.max_seconds is None else f"{self.max_seconds:g} с"
+                )
+                message = f"Превышен лимит времени поиска ({limit_text})."
             else:
                 status = "unsolvable"
                 message = f"Решение не найдено: {reason}"
@@ -133,7 +152,7 @@ class Solver:
                     return False, "; ".join(errors)
                 return True, "solved"
 
-            step = find_technique(state)
+            step = find_technique(state, max_level=1) if self._sparse else find_technique(state)
             if step is not None:
                 state.apply_step(step)
                 steps.append(step)
@@ -143,6 +162,8 @@ class Solver:
 
             if not self.allow_search:
                 return False, "logic_exhausted"
+            if self.max_seconds is not None and perf_counter() - self._started > self.max_seconds:
+                return False, "time_limit"
             if depth >= self.max_depth:
                 return False, "max_depth"
 
@@ -257,8 +278,9 @@ def solve(
     model: PuzzleModel,
     *,
     allow_search: bool = True,
+    max_seconds: float | None = 30.0,
 ) -> SolveResult:
-    return Solver(model, allow_search=allow_search).solve()
+    return Solver(model, allow_search=allow_search, max_seconds=max_seconds).solve()
 
 
 def replay_steps(initial: State, steps: list[Step]) -> State:

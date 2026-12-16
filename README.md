@@ -10,14 +10,28 @@
 
 > Замените `OWNER/REPO` в ссылке бейджа после создания репозитория на GitVerse.
 
+## Документация
+
+- [docs/USAGE.md](docs/USAGE.md) — пошаговое руководство: установка, первый
+  запуск, команды, форматы, проверка решения и единственности, решение проблем.
+- Ниже в этом файле — краткий обзор, архитектура и описание CI/CD.
+
 ## Быстрый старт
+
+Для запуска достаточно Python 3.11+:
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate
 # Linux/macOS: source .venv/bin/activate
-python -m pip install -e ".[dev]"
+python -m pip install -e .
 python -m sudoku solve examples/classic.txt
+```
+
+Для разработки (pytest, ruff, mypy, build, Hypothesis):
+
+```bash
+python -m pip install -e ".[dev]"
 ```
 
 Для работы с Excel нужен extra `excel` (он уже входит в `dev`):
@@ -27,12 +41,13 @@ python -m pip install -e ".[excel]"
 python -m sudoku solve grid.xlsx --output solved.xlsx
 ```
 
-Проверка установленного wheel и CLI без зависимостей:
+Проверка установленного wheel и CLI:
 
 ```bash
+python -m pip install build
 python -m build
 python -m pip install dist/*.whl
-sudoku solve examples/classic.txt --brief --no-guess
+python -m sudoku solve examples/classic.txt --brief --no-guess
 ```
 
 ## Команды
@@ -40,11 +55,15 @@ sudoku solve examples/classic.txt --brief --no-guess
 ```text
 sudoku solve <input> [--variant classic|diagonal|anti-knight|anti-king|...]
                      [--constraints extra.json] [--format text|json]
-                     [--no-guess] [--brief] [--output FILE]
+                     [--no-guess] [--brief] [--max-depth N]
+                     [--time-limit SECONDS] [--output FILE]
 sudoku validate <input> [--solution FILE]
+sudoku count <input> [--limit N] [--max-nodes N] [--format text|json]
 sudoku techniques
 sudoku constraints
 ```
+
+`<input>` — файл `.txt`, `.json`, `.xlsx` или `-` для чтения из stdin.
 
 Примеры:
 
@@ -58,12 +77,19 @@ sudoku solve examples/classic.txt --format json > result.json
 # Запретить перебор: решать только объяснимыми приёмами
 sudoku solve examples/hard.txt --no-guess
 
+# Прочитать головоломку из stdin (Linux/macOS)
+sudoku solve - --brief < examples/classic.txt
+
 # Проверить готовое решение
 sudoku validate examples/classic.txt --solution solved.txt
+
+# Проверить, единственно ли решение
+sudoku count examples/classic.txt
 ```
 
 Коды возврата: `0` — решено/проверка успешна, `2` — решение не найдено
-(в режиме `--no-guess`), `1` — ошибка ввода или некорректное решение.
+(в режиме `--no-guess`), `1` — ошибка ввода или некорректное решение,
+`3` — проверка `count` остановлена по лимиту узлов.
 
 ## Форматы ввода
 
@@ -134,6 +160,13 @@ sudoku validate examples/classic.txt --solution solved.txt
 записывает решение на новый лист. Старый `grid.xlsx` из корня репозитория
 поддерживается как входной файл.
 
+Вместо файла можно передать `-`, чтобы прочитать головоломку из stdin:
+
+```bash
+python -m sudoku solve - --brief < examples/classic.txt
+Get-Content examples/classic.txt | python -m sudoku solve - --brief
+```
+
 ## Как устроено объяснение
 
 Каждый шаг — это структура `Step` с типом, приёмом, уровнем сложности,
@@ -166,7 +199,18 @@ sudoku validate examples/classic.txt --solution solved.txt
 наименьшим числом кандидатов (MRV), фиксирует предположение отдельным шагом и
 отбрасывает ветку при противоречии. В журнал успешного решения попадают только
 шаги успешной ветки, поэтому его можно воспроизвести. Флаг `--no-guess` полностью
-отключает поиск.
+отключает поиск. Флаг `--time-limit` (по умолчанию 30 секунд, `0` — без
+ограничения) защищает от слишком долгого перебора.
+
+Команда `count` не строит объяснение, а считает решения с тем же набором правил:
+
+```bash
+python -m sudoku count examples/classic.txt
+python -m sudoku count examples/classic.txt --limit 5 --format json
+```
+
+Она позволяет отличить единственное решение от нескольких и проверяет
+головоломки вариантов.
 
 ## Архитектура
 
@@ -177,6 +221,7 @@ src/sudoku/
   constraints.py   AllDifferent, Thermo, Arrow, KillerCage, PairwiseRule
   variants.py      сборка варианта: геометрия + ограничения
   techniques.py    реестр логических приёмов
+  counting.py      подсчёт решений и проверка единственности
   solver.py        цикл «правила → приёмы → объяснённый поиск»
   formats.py       текст, JSON, Excel
   render.py        человекочитаемый вывод
@@ -229,7 +274,7 @@ python -m mypy
 - проверку каждого шага: исключения не должны удалять значение из известного
   решения, постановки должны быть допустимы, журнал должен воспроизводиться;
 - property-based тесты Hypothesis на случайных преобразованиях корректных сеток;
-- CLI-тесты, проверку тега релиза и smoke-тест wheel;
+- CLI-тесты, проверку единственности решений, тега релиза и smoke-тест wheel;
 - покрытие ядра не ниже 80% в CI.
 
 ## CI/CD в GitVerse
@@ -264,8 +309,8 @@ git push gitverse v0.1.0
 - Killer и стрелки используют безопасное, но не самое сильное арифметическое
   сужение; более сильные методы (combinations, cage splitting) можно добавить
   как отдельные ограничения/приёмы.
-- Поиск не пытается доказать единственность решения; для этого нужен отдельный
-  режим подсчёта решений.
+- `solve` возвращает одно решение; команда `count` проверяет единственность
+  (с ограничением `--max-nodes`). Генерации новых головоломок пока нет.
 - Старый учебный код `main.py`/`excel.py` оставлен в `legacy/` для истории и не
   используется пакетом.
 

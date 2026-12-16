@@ -352,8 +352,12 @@ TECHNIQUES: tuple[tuple[str, int, Technique], ...] = (
 )
 
 
-def find_technique(state: State) -> Step | None:
-    for _, _, technique in TECHNIQUES:
+def find_technique(state: State, *, max_level: int | None = None) -> Step | None:
+    """Return the first applicable technique, optionally limited by difficulty."""
+
+    for _, level, technique in TECHNIQUES:
+        if max_level is not None and level > max_level:
+            break
         step = technique(state)
         if step is not None:
             return step

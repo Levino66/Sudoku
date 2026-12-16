@@ -96,6 +96,7 @@ jobs:
         run: |
           python -m pip install dist/*.whl
           python -m sudoku solve examples/classic.txt --brief --no-guess
+          python -m sudoku count examples/classic.txt
       - name: Upload distributions
         uses: actions/upload-artifact@v4
         with:

@@ -60,6 +60,28 @@ def test_duplicate_givens_are_rejected() -> None:
     assert_trace_sound(result)
 
 
+def test_empty_board_is_completed_without_hang() -> None:
+    model = parse_text(text_grid([0] * 81)).to_model()
+    result = Solver(model, max_seconds=5).solve()
+    assert result.solved
+    assert model.validate_solution(result.solution) == []
+
+
+def test_search_time_limit_stops_guessing(hard_puzzle: str) -> None:
+    model = parse_text(hard_puzzle).to_model()
+    result = Solver(model, max_seconds=0).solve()
+    assert not result.solved
+    assert result.status == "search_limit"
+    assert "лимит времени" in result.message
+
+
+def test_time_limit_does_not_block_logic_only_solution(easy_puzzle: str) -> None:
+    model = parse_text(easy_puzzle).to_model()
+    result = Solver(model, max_seconds=0).solve()
+    assert result.solved
+    assert result.status == "solved_logic"
+
+
 def test_result_json_roundtrip(easy_puzzle: str) -> None:
     result = solve_text(easy_puzzle)
     payload = json.loads(json.dumps(result.to_dict(), ensure_ascii=False))

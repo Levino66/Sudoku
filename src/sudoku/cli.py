@@ -10,10 +10,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from sudoku import __version__
 from sudoku.constraints import constraint_catalog
+from sudoku.counting import DEFAULT_MAX_NODES, count_solutions
 from sudoku.formats import (
     PuzzleData,
     load_puzzle,
+    parse_json,
     parse_text,
     write_solution,
 )
@@ -31,12 +34,23 @@ def _read_extra_constraints(path: str) -> list[dict[str, Any]]:
 
 
 def _load_data(args: argparse.Namespace) -> PuzzleData:
-    puzzle = load_puzzle(args.input)
+    if args.input == "-":
+        raw = sys.stdin.read()
+        puzzle = parse_json(raw) if raw.lstrip().startswith("{") else parse_text(raw)
+        puzzle.source = "<stdin>"
+    else:
+        puzzle = load_puzzle(args.input)
     if args.variant:
         puzzle.variant = args.variant
     if getattr(args, "constraints", None):
         puzzle.constraints.extend(_read_extra_constraints(args.constraints))
     return puzzle
+
+
+def _print_structural_errors(errors: Sequence[str]) -> None:
+    print("Сетка некорректна:")
+    for error in errors:
+        print(f"- {error}")
 
 
 def _result_json(result: SolveResult) -> str:
@@ -64,10 +78,16 @@ def _save_result(args: argparse.Namespace, result: SolveResult) -> None:
 def command_solve(args: argparse.Namespace) -> int:
     data = _load_data(args)
     model = data.to_model()
+    errors = model.structural_errors()
+    if errors:
+        _print_structural_errors(errors)
+        return 1
+    max_seconds = args.time_limit if args.time_limit > 0 else None
     result = Solver(
         model,
         allow_search=not args.no_guess,
         max_depth=args.max_depth,
+        max_seconds=max_seconds,
     ).solve()
     _print_result(result, args.format, not args.brief)
     _save_result(args, result)
@@ -84,6 +104,9 @@ def command_validate(args: argparse.Namespace) -> int:
     model = data.to_model()
     errors = model.structural_errors()
     if args.solution:
+        if args.solution == "-":
+            print("Файл решения не может читаться из stdin.", file=sys.stderr)
+            return 1
         solution_path = Path(args.solution)
         try:
             if solution_path.suffix.lower() == ".json":
@@ -109,12 +132,33 @@ def command_validate(args: argparse.Namespace) -> int:
         print("Решение верно: все правила выполнены.")
         return 0
     if errors:
-        print("Сетка некорректна:")
-        for error in errors:
-            print(f"- {error}")
+        _print_structural_errors(errors)
         return 1
     print("Структура сетки корректна; немедленных противоречий не найдено.")
     print("Для полной проверки решений используйте solve или validate --solution.")
+    return 0
+
+
+def command_count(args: argparse.Namespace) -> int:
+    data = _load_data(args)
+    model = data.to_model()
+    errors = model.structural_errors()
+    if errors:
+        _print_structural_errors(errors)
+        return 1
+    result = count_solutions(model, limit=args.limit, max_nodes=args.max_nodes)
+    if args.format == "json":
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(result.message)
+        print(
+            f"Найдено решений: {result.count} (лимит: {result.limit}); "
+            f"узлов: {result.nodes}; время: {result.elapsed:.3f} с."
+        )
+    if result.status == "incomplete":
+        return 3
+    if result.count == 0:
+        return 2
     return 0
 
 
@@ -137,11 +181,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sudoku",
         description="Решатель судоку с объяснением шагов и поддержкой вариантов.",
     )
-    parser.add_argument("--version", action="version", version="sudoku 0.1.0")
+    parser.add_argument("--version", action="version", version=f"sudoku {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     solve_parser = subparsers.add_parser("solve", help="решить головоломку и показать объяснение")
-    solve_parser.add_argument("input", help="файл .txt, .json или .xlsx")
+    solve_parser.add_argument("input", help="файл .txt, .json или .xlsx; - для чтения из stdin")
     solve_parser.add_argument(
         "--variant",
         help="имя варианта: classic, diagonal, anti-knight, anti-king, thermo, ...",
@@ -173,6 +217,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="максимальная глубина поиска (по умолчанию 81)",
     )
     solve_parser.add_argument(
+        "--time-limit",
+        type=float,
+        default=30.0,
+        help="лимит времени поиска в секундах; 0 — без ограничения (по умолчанию 30)",
+    )
+    solve_parser.add_argument(
         "--output",
         help="файл для сохранения решения (.txt, .json или .xlsx)",
     )
@@ -181,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser = subparsers.add_parser(
         "validate", help="проверить структуру головоломки или готовое решение"
     )
-    validate_parser.add_argument("input", help="файл головоломки")
+    validate_parser.add_argument("input", help="файл головоломки; - для чтения из stdin")
     validate_parser.add_argument("--variant", help="имя варианта")
     validate_parser.add_argument("--constraints", help="JSON-файл ограничений")
     validate_parser.add_argument(
@@ -189,6 +239,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="файл с готовым решением для проверки",
     )
     validate_parser.set_defaults(func=command_validate)
+
+    count_parser = subparsers.add_parser(
+        "count", help="посчитать решения и проверить единственность"
+    )
+    count_parser.add_argument("input", help="файл головоломки; - для чтения из stdin")
+    count_parser.add_argument("--variant", help="имя варианта")
+    count_parser.add_argument("--constraints", help="JSON-файл ограничений")
+    count_parser.add_argument(
+        "--limit",
+        type=int,
+        default=2,
+        help="остановиться после стольких решений (по умолчанию 2)",
+    )
+    count_parser.add_argument(
+        "--max-nodes",
+        type=int,
+        default=DEFAULT_MAX_NODES,
+        help=f"лимит узлов поиска (по умолчанию {DEFAULT_MAX_NODES})",
+    )
+    count_parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="формат вывода",
+    )
+    count_parser.set_defaults(func=command_count)
 
     techniques_parser = subparsers.add_parser(
         "techniques", help="показать список логических приёмов"

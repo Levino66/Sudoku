@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
@@ -169,3 +170,82 @@ def test_cli_no_guess_hard_json(tmp_path: Path, capsys: pytest.CaptureFixture[st
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "logic_exhausted"
     assert payload["solution"] is None
+
+
+def test_cli_solve_reads_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(text_grid(flat(EASY_PUZZLE))))
+    exit_code = main(["solve", "-", "--brief", "--format", "json"])
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["solution"] == flat(EASY_SOLUTION)
+
+
+def test_cli_validate_reads_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(text_grid(flat(EASY_PUZZLE))))
+    exit_code = main(["validate", "-"])
+    assert exit_code == 0
+    assert "Структура сетки корректна" in capsys.readouterr().out
+
+
+def test_cli_solve_reads_json_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = json.dumps({"schema": 1, "size": 9, "givens": flat(EASY_PUZZLE)})
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    exit_code = main(["solve", "-", "--brief", "--format", "json"])
+    assert exit_code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["solution"] == flat(EASY_SOLUTION)
+
+
+def test_cli_solve_reports_structural_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    values = flat(EASY_PUZZLE)
+    values[1] = values[0]
+    puzzle = tmp_path / "duplicate.txt"
+    puzzle.write_text(text_grid(values), encoding="utf-8")
+    exit_code = main(["solve", str(puzzle), "--brief"])
+    assert exit_code == 1
+    assert "Сетка некорректна" in capsys.readouterr().out
+
+
+def test_cli_count_unique_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    puzzle = _easy_text(tmp_path)
+    exit_code = main(["count", str(puzzle), "--format", "json"])
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "unique"
+    assert payload["count"] == 1
+
+
+def test_cli_count_reports_multiple_solutions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    puzzle = tmp_path / "hard.txt"
+    puzzle.write_text(text_grid(flat(HARD_PUZZLE)), encoding="utf-8")
+    exit_code = main(["count", str(puzzle)])
+    assert exit_code == 0
+    assert "несколько решений" in capsys.readouterr().out
+
+
+def test_cli_count_reports_node_limit(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    puzzle = tmp_path / "hard.txt"
+    puzzle.write_text(text_grid(flat(HARD_PUZZLE)), encoding="utf-8")
+    exit_code = main(["count", str(puzzle), "--max-nodes", "1", "--format", "json"])
+    assert exit_code == 3
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "incomplete"
+
+
+def test_cli_count_rejects_invalid_limit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    puzzle = _easy_text(tmp_path)
+    exit_code = main(["count", str(puzzle), "--limit", "0"])
+    assert exit_code == 1
+    assert "Ошибка" in capsys.readouterr().err
