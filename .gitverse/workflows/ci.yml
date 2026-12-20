@@ -9,6 +9,13 @@ on:
   workflow_dispatch:
 
 env:
+  # Use only the GitVerse PyPI mirror: the runner's global pip config also
+  # lists pypi.org, which caused "context deadline exceeded" during setup.
+  PIP_INDEX_URL: https://pypi-mirror.gitverse.ru/simple/
+  PIP_EXTRA_INDEX_URL: https://pypi-mirror.gitverse.ru/simple/
+  PIP_TRUSTED_HOST: pypi-mirror.gitverse.ru
+  PIP_DEFAULT_TIMEOUT: "120"
+  PIP_RETRIES: "5"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PYTHONHASHSEED: "0"
 
@@ -22,8 +29,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install project
-        run: python -m pip install -e ".[dev]"
+      - name: Install ruff
+        run: python -m pip install --timeout 120 --retries 5 "ruff>=0.17,<0.18"
       - name: Ruff check
         run: python -m ruff check src tests tools
       - name: Ruff format check
@@ -39,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install project
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install --timeout 120 --retries 5 -e ".[dev]"
       - name: Mypy
         run: python -m mypy
 
@@ -62,7 +69,7 @@ jobs:
           path: ~/.cache/pip
           key: pip-${{ hashFiles('pyproject.toml') }}
       - name: Install project
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install --timeout 120 --retries 5 -e ".[dev]"
       - name: Pytest
         run: |
           python -m pytest \
@@ -89,12 +96,12 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install build tooling
-        run: python -m pip install build
+        run: python -m pip install --timeout 120 --retries 5 build
       - name: Build sdist and wheel
         run: python -m build
       - name: Smoke-test installed wheel
         run: |
-          python -m pip install dist/*.whl
+          python -m pip install --timeout 120 --retries 5 dist/*.whl
           python -m sudoku solve examples/classic.txt --brief --no-guess
           python -m sudoku count examples/classic.txt
       - name: Upload distributions
